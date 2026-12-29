@@ -58,3 +58,54 @@ def test_cli_ingest_from_file(tmp_path, capsys):
     con = store.connect(db)
     assert con.execute("SELECT count(*) FROM nav_daily").fetchone()[0] == 5
     con.close()
+
+
+def test_latest_navs_by_name_words_and_code():
+    con = store.connect(":memory:")
+    load_sample(con)
+    rows = store.latest_navs(con, "axis CHILDREN")
+    assert [(r[0], r[2], r[3]) for r in rows] == [
+        (135762, "Direct Plan", "Growth Option"),
+        (135763, "Direct Plan", "IDCW Option"),
+    ]
+    assert rows[0][4] == "Axis Mutual Fund"
+    assert store.latest_navs(con, " 119018 ") == [
+        (
+            119018,
+            "HDFC Large Cap Fund",
+            "Direct Plan",
+            "Growth",
+            "HDFC Mutual Fund",
+            date(2026, 12, 24),
+            Decimal("1234.5600"),
+        )
+    ]
+    assert store.latest_navs(con, "children large") == []
+    assert store.latest_navs(con, "   ") == []
+    assert len(store.latest_navs(con, "fund", limit=2)) == 2
+
+
+def test_latest_navs_returns_newest_date_only():
+    con = store.connect(":memory:")
+    load_sample(con)
+    newer = (
+        "Scheme Code;Scheme Name;Net Asset Value;Date\n"
+        "Open Ended Schemes(Equity Scheme - Large Cap Fund)\nHDFC Mutual Fund\n"
+        "119018;HDFC Large Cap Fund;1240.00;26-Dec-2026\n"
+    )
+    store.load(con, amfi.parse_nav_all(newer))
+    row = store.latest_navs(con, "119018")
+    assert [(r[0], r[5], r[6]) for r in row] == [(119018, date(2026, 12, 26), Decimal("1240.0000"))]
+
+
+def test_cli_latest(tmp_path, capsys):
+    db = tmp_path / "mf.duckdb"
+    assert cli.main(["latest", "hdfc", "--db", str(db)]) == 1
+    assert "run `mf-analytics ingest` first" in capsys.readouterr().err
+    cli.main(["ingest", "--file", str(SAMPLE), "--db", str(db)])
+    capsys.readouterr()
+    assert cli.main(["latest", "hdfc large", "--db", str(db)]) == 0
+    out = capsys.readouterr().out
+    assert "119018" in out and "1234.5600" in out and "HDFC Large Cap Fund [Direct Plan / Growth]" in out
+    assert cli.main(["latest", "no such fund", "--db", str(db)]) == 1
+    assert "no scheme matches" in capsys.readouterr().err

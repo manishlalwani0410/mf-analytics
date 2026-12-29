@@ -134,3 +134,32 @@ def load(con: duckdb.DuckDBPyConnection, records: Iterable[NavRecord]) -> dict[s
     finally:
         con.execute("DROP TABLE IF EXISTS stg_scheme; DROP TABLE IF EXISTS stg_nav")
     return {"rows_read": len(records), "schemes": len(schemes), "navs": len(navs), "new_navs": after - before}
+
+
+def latest_navs(con: duckdb.DuckDBPyConnection, query: str, limit: int = 20) -> list[tuple]:
+    """Latest NAV per scheme whose code equals ``query`` or whose name contains every word of it.
+
+    Returns ``(scheme_code, scheme_name, plan, option, amc, nav_date, nav)`` rows, most recent first, then by
+    name, plan and option. Plan and option tell apart schemes that share a name (Direct/Regular, Growth/IDCW).
+    """
+    query = query.strip()
+    if query.isdigit():
+        where, params = "s.scheme_code = ?", [int(query)]
+    else:
+        words = query.split()
+        if not words:
+            return []
+        where = " AND ".join("s.scheme_name ILIKE ?" for _ in words)
+        params = [f"%{w}%" for w in words]
+    return con.execute(
+        f"""
+        SELECT s.scheme_code, s.scheme_name, s.plan, s.option, s.amc, n.nav_date, n.nav
+        FROM scheme s
+        JOIN nav_daily n USING (scheme_code)
+        WHERE {where}
+        QUALIFY row_number() OVER (PARTITION BY s.scheme_code ORDER BY n.nav_date DESC) = 1
+        ORDER BY n.nav_date DESC, s.scheme_name, s.plan, s.option, s.scheme_code
+        LIMIT ?
+        """,  # noqa: S608 - only placeholders are interpolated
+        [*params, limit],
+    ).fetchall()

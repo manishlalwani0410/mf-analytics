@@ -27,6 +27,8 @@ pip install -e ".[dev]"
 
 mf-analytics ingest                  # download today's NAVs into data/mf.duckdb
 mf-analytics ingest --file NAVAll.txt  # or parse a saved copy
+mf-analytics latest "parag parikh flexi"  # latest NAV by name words (all must match)
+mf-analytics latest 122639           # or by scheme code
 pytest -q
 ```
 
